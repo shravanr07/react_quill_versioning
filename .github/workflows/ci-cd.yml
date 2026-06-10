@@ -1,0 +1,177 @@
+name: CI/CD Pipeline
+
+# ─────────────────────────────────────────────────────────────────
+# TRIGGER
+# When does this pipeline run?
+# - On every push to 'main' or 'dev' branch
+# - On every Pull Request targeting 'main' or 'dev'
+# This ensures code is always validated before it merges.
+# ─────────────────────────────────────────────────────────────────
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+
+  # ═══════════════════════════════════════════════════════════════
+  # JOB 1 — FRONTEND CI
+  # Runs TypeScript type check and production build for the
+  # React + Vite + React Quill frontend.
+  # ═══════════════════════════════════════════════════════════════
+  frontend:
+    name: Frontend — Build & Type Check
+    runs-on: ubuntu-latest
+
+    # All steps in this job run inside the frontend/ folder
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      # ── Step 1: Checkout ───────────────────────────────────────
+      # Downloads your repository code onto the GitHub Actions runner.
+      # Without this, the runner has no files to work with.
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── Step 2: Setup Node.js ──────────────────────────────────
+      # Installs Node.js 20 on the runner.
+      # 'cache: npm' caches node_modules between runs to speed things up.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      # ── Step 3: Install Dependencies ──────────────────────────
+      # Runs 'npm install' to install React, Vite, React Quill, etc.
+      # Uses package-lock.json to ensure exact same versions every time.
+      - name: Install dependencies
+        run: npm install
+
+      # ── Step 4: TypeScript Type Check ─────────────────────────
+      # Runs the TypeScript compiler without emitting output files.
+      # Catches type errors (wrong props, missing types, etc.) early.
+      # If this fails, the pipeline stops — no broken code moves forward.
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      # ── Step 5: Build for Production ──────────────────────────
+      # Runs 'tsc && vite build' — compiles TypeScript and bundles
+      # the app into the frontend/dist/ folder.
+      # Confirms the app can actually be built, not just type-checked.
+      - name: Build
+        run: npm run build
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # JOB 2 — BACKEND CI
+  # Runs pytest to validate all Flask API tests in the backend.
+  # ═══════════════════════════════════════════════════════════════
+  backend:
+    name: Backend — Tests (pytest)
+    runs-on: ubuntu-latest
+
+    # All steps in this job run inside the backend/ folder
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      # ── Step 1: Checkout ───────────────────────────────────────
+      # Same as frontend — downloads repository code onto the runner.
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── Step 2: Setup Python ───────────────────────────────────
+      # Installs Python 3.11 on the runner.
+      # Matches the version used locally to avoid environment mismatches.
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # ── Step 3: Install Dependencies ──────────────────────────
+      # Installs Flask, flask-cors, beautifulsoup4, and pytest
+      # from requirements.txt — the exact packages the app needs.
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # ── Step 4: Run Tests ──────────────────────────────────────
+      # Runs pytest on test_app.py with verbose output (-v).
+      # Tests the Flask diff API endpoints to ensure they work correctly.
+      # If any test fails, the pipeline fails here.
+      - name: Run tests
+        run: pytest test_app.py -v
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # JOB 3 — DEPLOY TO STAGING
+  # Only runs when code is pushed to the 'dev' branch.
+  # Waits for BOTH frontend and backend CI jobs to pass first.
+  # Deploys to a staging/preview environment for QA review.
+  # ═══════════════════════════════════════════════════════════════
+  deploy-staging:
+    name: Deploy — Staging
+    needs: [frontend, backend]
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── Step: Build Frontend for Staging ──────────────────────
+      # Rebuilds the frontend specifically for the staging environment.
+      - name: Build frontend
+        working-directory: frontend
+        run: npm install && npm run build
+
+      # ── Step: Deploy Frontend to Staging ──────────────────────
+      # Replace this echo with your actual deploy command.
+      # e.g. Vercel: 'vercel --token ${{ secrets.VERCEL_TOKEN }}'
+      # e.g. Netlify: 'netlify deploy --dir=frontend/dist'
+      - name: Deploy frontend to staging
+        run: echo "Deploy frontend/dist to staging host"
+
+      # ── Step: Deploy Backend to Staging ───────────────────────
+      # Replace this echo with your actual deploy command.
+      # e.g. Render, Railway, or a VPS running Flask via gunicorn.
+      - name: Deploy backend to staging
+        run: echo "Deploy Flask backend to staging host"
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # JOB 4 — DEPLOY TO PRODUCTION
+  # Only runs when code is pushed to the 'main' branch.
+  # 'environment: production' adds a manual approval gate —
+  # a reviewer must approve in GitHub before this job runs.
+  # ═══════════════════════════════════════════════════════════════
+  deploy-production:
+    name: Deploy — Production
+    needs: [frontend, backend]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── Step: Build Frontend for Production ───────────────────
+      - name: Build frontend
+        working-directory: frontend
+        run: npm install && npm run build
+
+      # ── Step: Deploy Frontend to Production ───────────────────
+      # Replace with your production deploy command.
+      - name: Deploy frontend to production
+        run: echo "Deploy frontend/dist to production host"
+
+      # ── Step: Deploy Backend to Production ────────────────────
+      # Replace with your production deploy command.
+      - name: Deploy backend to production
+        run: echo "Deploy Flask backend to production host"
